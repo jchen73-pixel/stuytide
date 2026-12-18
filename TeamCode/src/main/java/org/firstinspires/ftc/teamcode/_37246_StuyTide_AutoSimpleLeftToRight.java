@@ -13,6 +13,7 @@ public class _37246_StuyTide_AutoSimpleLeftToRight extends AutoBase {
     protected void runRoute() {
         // Add route-specific actions here. Shared movement and mechanism
         // commands are provided by AutoBase.
+        setStartingRobotHeading(0.0);
         driveRobot(0, 16);
 ;    }
 }

@@ -11,6 +11,7 @@ public class _37246_StuyTide_AutoTemplate extends AutoBase {
 
     @Override
     protected void runRoute() {
+        setStartingRobotHeading(0.0);
         // Add route-specific actions here. Shared movement and mechanism
         // commands are provided by AutoBase.
     }

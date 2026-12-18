@@ -2,26 +2,27 @@ package org.firstinspires.ftc.teamcode;
 
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
-import com.qualcomm.hardware.dfrobot.HuskyLens;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 public abstract class AutoBase extends LinearOpMode {
+    private static final long AUTO_TELEMETRY_INTERVAL_NANOS = 50_000_000L;
+
     protected RobotHardware robot;
 
     private final ElapsedTime elapsedTime = new ElapsedTime();
-    private final ElapsedTime cameraPollTimer = new ElapsedTime();
     private FtcDashboard dashboard;
+    private long lastAutoTelemetryNanos;
     private boolean shootersSpinning;
     private boolean shutdownComplete;
+    private double startFieldHeadingDegrees;
     private int targetEncoderCounts;
     private int frontRightTargetEncoderCounts;
     private int backLeftTargetEncoderCounts;
     private int backRightTargetEncoderCounts;
     private String currentStep = "Initializing";
     private String visionResult = "Not requested";
-    private TagObservation latestObservation;
 
     protected abstract String routeName();
 
@@ -31,27 +32,34 @@ public abstract class AutoBase extends LinearOpMode {
     public final void runOpMode() throws InterruptedException {
         robot = new RobotHardware();
         robot.initialize(hardwareMap, true);
+        startFieldHeadingDegrees = RobotConfig.FIELD_FORWARD_HEADING_DEGREES;
         dashboard = FtcDashboard.getInstance();
         dashboard.setTelemetryTransmissionInterval(50);
         telemetry.addData("Status", "Initialized");
         telemetry.addData("Route", routeName());
         telemetry.addData("Field forward offset", "%.1f deg",
                 RobotConfig.FIELD_FORWARD_HEADING_DEGREES);
-        telemetry.addData("Camera", cameraStatus());
+        telemetry.addData("Camera", robot.vision.getConnectionStatus());
         telemetry.addLine("+Forward = away from drivers, +Right = drivers' right.");
         telemetry.update();
         updateAutoTelemetry();
 
+        boolean autonomousStarted = false;
         try {
             waitForStart();
             if (!opModeIsActive()) {
                 return;
             }
+            autonomousStarted = true;
+            startFieldHeadingDegrees = RobotConfig.FIELD_FORWARD_HEADING_DEGREES;
             robot.resetYaw();
             elapsedTime.reset();
             currentStep = "Running " + routeName();
             runRoute();
         } finally {
+            if (autonomousStarted) {
+                RobotHardware.preserveFieldHeading(getHeadingDegrees());
+            }
             shutDown();
         }
     }
@@ -109,7 +117,7 @@ public abstract class AutoBase extends LinearOpMode {
             while (opModeIsActive() && isDriveBusy()
                     && timer.seconds() < RobotConfig.MOVE_TIMEOUT_SECONDS) {
                 requireValidConfig();
-                updateAutoTelemetry();
+                updateAutoTelemetryIfDue();
                 idle();
             }
             if (opModeIsActive() && isDriveBusy()) {
@@ -148,7 +156,7 @@ public abstract class AutoBase extends LinearOpMode {
                         / RobotConfig.TURN_SLOWDOWN_DEGREES);
                 turnPower = Math.max(RobotConfig.TURN_MIN_POWER, turnPower);
                 setDrivePowers(0, 0, -Math.signum(error) * turnPower);
-                updateAutoTelemetry();
+                updateAutoTelemetryIfDue();
                 idle();
             }
             double remainingError =
@@ -200,21 +208,6 @@ public abstract class AutoBase extends LinearOpMode {
         boolean keepSpinning = shootersSpinning;
         startLauncher();
         try {
-            currentStep = "Waiting for shooter readiness";
-            ElapsedTime spinupTimer = new ElapsedTime();
-            while (opModeIsActive()
-                    && spinupTimer.milliseconds() < RobotConfig.SHOOTER_SPINUP_TIMEOUT_MS
-                    && !isShooterReady()) {
-                requireValidConfig();
-                updateAutoTelemetry();
-                idle();
-            }
-            if (!isShooterReady()) {
-                currentStep = "Shooter not ready; feed skipped";
-                updateAutoTelemetry();
-                return;
-            }
-
             currentStep = "Shooting";
             robot.gate.setPosition(RobotConfig.GATE_OPEN_POSITION);
             robot.intake.setVelocity(RobotConfig.INTAKE_TARGET_VELOCITY);
@@ -290,7 +283,7 @@ public abstract class AutoBase extends LinearOpMode {
         if (targetId == 0) {
             targetId = RobotConfig.CAMERA_TARGET_ID;
         }
-        if (targetId < 1 || targetId > 16 || !robot.cameraConnected) {
+        if (targetId < 1 || targetId > 16 || !robot.vision.isConnected()) {
             visionResult = targetId < 1 || targetId > 16
                     ? "Skipped: target ID is not configured"
                     : "Skipped: camera unavailable";
@@ -300,33 +293,26 @@ public abstract class AutoBase extends LinearOpMode {
         }
 
         ElapsedTime timer = new ElapsedTime();
-        cameraPollTimer.reset();
-        latestObservation = null;
+        robot.vision.reset();
         visionResult = "Searching for tag " + targetId;
         currentStep = "Aligning to tag " + targetId;
         try {
             while (opModeIsActive() && timer.milliseconds() < timeoutMs) {
                 requireValidConfig();
-                if (cameraPollTimer.milliseconds() >= RobotConfig.CAMERA_POLL_INTERVAL_MS) {
-                    cameraPollTimer.reset();
-                    latestObservation = findTag(targetId);
-                }
-                if (latestObservation == null) {
+                robot.vision.updateAlignment(true, targetId);
+                visionResult = robot.vision.getStatus();
+                if (!robot.vision.hasFreshObservation()) {
                     visionResult = "No target; route may continue on fixed path";
                     stopDrive();
+                } else if (robot.vision.isAligned()) {
+                    visionResult = "Aligned to tag " + targetId;
+                    stopDrive();
+                    updateAutoTelemetry();
+                    return true;
                 } else {
-                    double errorX = RobotConfig.CAMERA_CENTER_X - latestObservation.x;
-                    if (Math.abs(errorX) <= RobotConfig.CAMERA_CENTER_TOLERANCE) {
-                        visionResult = "Aligned to tag " + targetId;
-                        stopDrive();
-                        updateAutoTelemetry();
-                        return true;
-                    }
-                    double turn = boundedCameraTurn(errorX);
-                    setDrivePowers(0, 0, turn);
-                    visionResult = "Aligning to tag " + targetId;
+                    setDrivePowers(0, 0, robot.vision.getTurnPower());
                 }
-                updateAutoTelemetry();
+                updateAutoTelemetryIfDue();
                 idle();
             }
         } finally {
@@ -348,25 +334,34 @@ public abstract class AutoBase extends LinearOpMode {
         }
         ElapsedTime timer = new ElapsedTime();
         while (opModeIsActive() && timer.milliseconds() < ms) {
-            updateAutoTelemetry();
+            updateAutoTelemetryIfDue();
             idle();
         }
     }
 
     protected double getHeadingDegrees() {
-        return robot.getHeadingDegrees();
+        return RobotHardware.normalizeDegrees(
+                robot.getYawDegrees() + startFieldHeadingDegrees);
+    }
+
+    /** Sets this route's robot heading in the fixed field frame; 0 degrees is field-forward. */
+    protected void setStartingRobotHeading(double headingDegrees) {
+        requireFinite(headingDegrees);
+        startFieldHeadingDegrees = RobotHardware.normalizeDegrees(headingDegrees);
+        updateAutoTelemetry();
     }
 
     protected void updateAutoTelemetry() {
         if (robot == null || dashboard == null) {
             return;
         }
+        lastAutoTelemetryNanos = System.nanoTime();
         double heading = getHeadingDegrees();
         telemetry.addData("Route", routeName());
         telemetry.addData("Step", currentStep);
         telemetry.addData("Elapsed", "%.1f s", elapsedTime.seconds());
         telemetry.addData("Heading", "%.1f deg", heading);
-        telemetry.addData("Camera", cameraStatus());
+        telemetry.addData("Camera", robot.vision.getConnectionStatus());
         telemetry.addData("Drive encoder target", targetEncoderCounts);
         telemetry.addData("Front shooter", "%.0f / %.0f",
                 RobotConfig.FRONT_SHOOTER_TARGET_VELOCITY,
@@ -375,9 +370,9 @@ public abstract class AutoBase extends LinearOpMode {
                 RobotConfig.BACK_SHOOTER_TARGET_VELOCITY,
                 robot.backShooter.getVelocity());
         telemetry.addData("Vision", visionResult);
-        telemetry.addData("Tag ID / X", latestObservation == null
+        telemetry.addData("Tag ID / X", robot.vision.getTargetId() < 1
                 ? "No target"
-                : latestObservation.id + " / " + latestObservation.x);
+                : robot.vision.getTargetId() + " / " + robot.vision.getTargetX());
         telemetry.update();
 
         TelemetryPacket packet = new TelemetryPacket();
@@ -406,14 +401,20 @@ public abstract class AutoBase extends LinearOpMode {
         packet.put("Gate Position", robot.gate.getPosition());
         packet.put("Ramp Left Position", robot.rampLeft.getPosition());
         packet.put("Ramp Right Position", robot.rampRight.getPosition());
-        packet.put("Camera Connected", robot.cameraConnected ? 1 : 0);
-        packet.put("Camera Status", cameraStatus());
-        packet.put("Camera Target ID", latestObservation == null
-                ? RobotConfig.CAMERA_TARGET_ID : latestObservation.id);
-        packet.put("Camera Target X", latestObservation == null
-                ? Double.NaN : latestObservation.x);
+        packet.put("Camera Connected", robot.vision.isConnected() ? 1 : 0);
+        packet.put("Camera Status", robot.vision.getConnectionStatus());
+        packet.put("Camera Target ID", robot.vision.getTargetId());
+        packet.put("Camera Target X", robot.vision.getTargetX());
         packet.put("Camera Alignment Result", visionResult);
         dashboard.sendTelemetryPacket(packet);
+    }
+
+    private void updateAutoTelemetryIfDue() {
+        long now = System.nanoTime();
+        if (lastAutoTelemetryNanos == 0
+                || now - lastAutoTelemetryNanos >= AUTO_TELEMETRY_INTERVAL_NANOS) {
+            updateAutoTelemetry();
+        }
     }
 
     protected void shutDown() {
@@ -436,32 +437,6 @@ public abstract class AutoBase extends LinearOpMode {
                 && Math.abs(robot.backShooter.getVelocity()
                 - RobotConfig.BACK_SHOOTER_TARGET_VELOCITY)
                 <= RobotConfig.SHOOTER_READY_TOLERANCE;
-    }
-
-    private TagObservation findTag(int targetId) {
-        if (robot.camera == null || !robot.cameraConnected) {
-            return null;
-        }
-        HuskyLens.Block[] blocks = robot.camera.blocks();
-        TagObservation selected = null;
-        int distanceFromCenter = Integer.MAX_VALUE;
-        for (HuskyLens.Block block : blocks) {
-            if (block.id == targetId
-                    && Math.abs(block.x - RobotConfig.CAMERA_CENTER_X) < distanceFromCenter) {
-                selected = new TagObservation(block.id, block.x);
-                distanceFromCenter = Math.abs(block.x - RobotConfig.CAMERA_CENTER_X);
-            }
-        }
-        return selected;
-    }
-
-    private double boundedCameraTurn(double errorX) {
-        double turn = errorX * RobotConfig.CAMERA_TURN_GAIN;
-        if (Math.abs(turn) > 0 && Math.abs(turn) < RobotConfig.CAMERA_MIN_TURN_POWER) {
-            turn = Math.copySign(RobotConfig.CAMERA_MIN_TURN_POWER, turn);
-        }
-        return Math.max(-RobotConfig.CAMERA_MAX_TURN_POWER,
-                Math.min(RobotConfig.CAMERA_MAX_TURN_POWER, turn));
     }
 
     private void setDrivePowers(double forward, double right, double turn) {
@@ -487,13 +462,6 @@ public abstract class AutoBase extends LinearOpMode {
     private boolean isDriveBusy() {
         return robot.frontLeft.isBusy() || robot.frontRight.isBusy()
                 || robot.backLeft.isBusy() || robot.backRight.isBusy();
-    }
-
-    private String cameraStatus() {
-        if (robot.camera == null) {
-            return "Not configured";
-        }
-        return robot.cameraConnected ? "Connected" : "Not connected";
     }
 
     private static int toCounts(double inches) {
@@ -524,13 +492,4 @@ public abstract class AutoBase extends LinearOpMode {
         }
     }
 
-    private static final class TagObservation {
-        final int id;
-        final int x;
-
-        TagObservation(int id, int x) {
-            this.id = id;
-            this.x = x;
-        }
-    }
 }

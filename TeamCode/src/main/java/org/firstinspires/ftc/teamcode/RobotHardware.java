@@ -2,7 +2,6 @@ package org.firstinspires.ftc.teamcode;
 
 import static com.qualcomm.robotcore.hardware.DcMotor.ZeroPowerBehavior.BRAKE;
 
-import com.qualcomm.hardware.dfrobot.HuskyLens;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
@@ -13,8 +12,11 @@ import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.teamcode.vision.TagVision;
 
 final class RobotHardware {
+    private static double preservedFieldHeadingDegrees = Double.NaN;
+
     DcMotorEx frontLeft;
     DcMotorEx frontRight;
     DcMotorEx backLeft;
@@ -27,8 +29,7 @@ final class RobotHardware {
     Servo rampLeft;
     Servo rampRight;
     IMU imu;
-    HuskyLens camera;
-    boolean cameraConnected;
+    TagVision vision;
 
     private double safeGatePosition;
     private double safeLeftRampPosition;
@@ -39,6 +40,10 @@ final class RobotHardware {
     private double lastF = Double.NaN;
 
     void initialize(HardwareMap hardwareMap, boolean autonomous) {
+        initialize(hardwareMap, autonomous, true);
+    }
+
+    void initialize(HardwareMap hardwareMap, boolean autonomous, boolean initializeVision) {
         String configError = RobotConfig.validationError();
         if (configError != null) {
             throw new IllegalArgumentException(configError);
@@ -59,7 +64,6 @@ final class RobotHardware {
         rampLeft = hardwareMap.get(Servo.class, "ramp_left_servo");
         rampRight = hardwareMap.get(Servo.class, "ramp_right_servo");
         imu = hardwareMap.get(IMU.class, "imu");
-        camera = hardwareMap.tryGet(HuskyLens.class, "cam");
 
         frontLeft.setDirection(DcMotorSimple.Direction.REVERSE);
         backLeft.setDirection(DcMotorSimple.Direction.REVERSE);
@@ -90,9 +94,8 @@ final class RobotHardware {
         setSafePositions();
         stopMotors();
 
-        if (camera != null) {
-            camera.selectAlgorithm(HuskyLens.Algorithm.TAG_RECOGNITION);
-            cameraConnected = camera.knock();
+        if (initializeVision) {
+            vision = new TagVision(hardwareMap);
         }
     }
 
@@ -121,12 +124,25 @@ final class RobotHardware {
 
     double getHeadingDegrees() {
         return normalizeDegrees(
-                imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES)
-                        + RobotConfig.FIELD_FORWARD_HEADING_DEGREES);
+                getYawDegrees() + RobotConfig.FIELD_FORWARD_HEADING_DEGREES);
+    }
+
+    double getYawDegrees() {
+        return imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES);
     }
 
     void resetYaw() {
         imu.resetYaw();
+    }
+
+    static synchronized void preserveFieldHeading(double headingDegrees) {
+        preservedFieldHeadingDegrees = normalizeDegrees(headingDegrees);
+    }
+
+    static synchronized double consumePreservedFieldHeadingDegrees(double fallbackDegrees) {
+        double preservedHeading = preservedFieldHeadingDegrees;
+        preservedFieldHeadingDegrees = Double.NaN;
+        return Double.isNaN(preservedHeading) ? fallbackDegrees : preservedHeading;
     }
 
     void setDrivePower(double frontLeftPower, double frontRightPower,

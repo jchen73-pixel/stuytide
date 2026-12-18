@@ -16,27 +16,28 @@ public final class RobotConfig {
     public static double SHOOTER_D = 0;
     public static double SHOOTER_F = 12.5;
     public static double SHOOTER_READY_TOLERANCE = 100;
-    public static int SHOOTER_SPINUP_TIMEOUT_MS = 3000;
 
     public static double INTAKE_TARGET_VELOCITY = 2800;
     public static double INDEXER_TARGET_VELOCITY = 2800;
 
-    public static double RAMP_LEFT_OPEN_POSITION = 0.77;
-    public static double RAMP_LEFT_CLOSED_POSITION = 0.22;
-    public static double RAMP_RIGHT_OPEN_POSITION = 0.93;
-    public static double RAMP_RIGHT_CLOSED_POSITION = 0.32;
+    public static double RAMP_LEFT_OPEN_POSITION = 0.9;
+    public static double RAMP_LEFT_CLOSED_POSITION = 0.3;
+    public static double RAMP_RIGHT_OPEN_POSITION = 1.0;
+    public static double RAMP_RIGHT_CLOSED_POSITION = 0.46;
     public static double GATE_BLOCKING_POSITION = 0.172;
     public static double GATE_OPEN_POSITION = 0.038;
 
-    public static double CAMERA_TURN_GAIN = 0.0045;
+    public static double CAMERA_TURN_GAIN = 0.006;
     public static double CAMERA_MIN_TURN_POWER = 0.2;
-    public static double CAMERA_MAX_TURN_POWER = 0.35;
+    public static double CAMERA_MAX_TURN_POWER = 0.45;
     public static int CAMERA_CENTER_X = 120;
-    public static int CAMERA_CENTER_TOLERANCE = 8;
-    public static int CAMERA_GATE_DELAY_MS = 1000;
-    public static int CAMERA_POLL_INTERVAL_MS = 10;
+    public static int CAMERA_WANTED_X = 120;
+    public static int CAMERA_CENTER_TOLERANCE = 10;
+    public static int CAMERA_GATE_DELAY_MS = 400;
+    public static int CAMERA_POLL_INTERVAL_MS = 50;
     public static int CAMERA_OBSERVATION_MAX_AGE_MS = 250;
     public static int CAMERA_TARGET_ID = 0;
+    public static int CAMERA_TAG_COLOR = 0; // 0 = red (1-8), 1 = blue (9-16)
 
     public static double COUNTS_PER_INCH = 537.7 / (4.0 * Math.PI);
     public static double AUTO_STRAFE_CORRECTION = 1.1;
@@ -65,7 +66,6 @@ public final class RobotConfig {
                 || !inRange(SHOOTER_D, 0, 10000)
                 || !inRange(SHOOTER_F, 0, 10000)
                 || !inRange(SHOOTER_READY_TOLERANCE, 0, 6000)
-                || SHOOTER_SPINUP_TIMEOUT_MS < 0
                 || !inRange(INTAKE_TARGET_VELOCITY, 0, 6000)
                 || !inRange(INDEXER_TARGET_VELOCITY, 0, 6000)) {
             return "Invalid motor or shooter configuration";
@@ -86,7 +86,9 @@ public final class RobotConfig {
                 || CAMERA_GATE_DELAY_MS < 0
                 || CAMERA_POLL_INTERVAL_MS <= 0
                 || CAMERA_OBSERVATION_MAX_AGE_MS <= 0
-                || CAMERA_TARGET_ID < 0 || CAMERA_TARGET_ID > 16) {
+                || CAMERA_TARGET_ID < 0 || CAMERA_TARGET_ID > 16
+                || CAMERA_WANTED_X < 0 || CAMERA_WANTED_X > 320
+                || CAMERA_TAG_COLOR < 0 || CAMERA_TAG_COLOR > 1) {
             return "Invalid camera configuration";
         }
         if (!inRange(COUNTS_PER_INCH, 0.01, 10000)

@@ -11,8 +11,8 @@ public class _37246_StuyTide_AutoShootGardenPark extends AutoBase {
 
     @Override
     protected void runRoute() {
+        setStartingRobotHeading(0.0);
         startLauncher();
-        waitMs(500);
         shoot(1500);
         waitMs(500);
         driveRobot(-48, -12);

@@ -2,7 +2,6 @@ package org.firstinspires.ftc.teamcode;
 
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
-import com.qualcomm.hardware.dfrobot.HuskyLens;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
@@ -15,51 +14,43 @@ public class _37246_StuyTide_Teleop extends OpMode {
     private boolean shooterEnabled = true;
     private boolean previousDpadUp;
     private boolean previousDpadDown;
-    private boolean cameraAligned;
-    private long cameraAlignedSinceNanos;
-    private long lastCameraPollNanos;
-    private long cameraObservationNanos;
-    private int cameraTargetId = -1;
-    private double cameraTargetX = Double.NaN;
-    private double cameraTurnPower;
     private double frontLeftPower;
     private double frontRightPower;
     private double backLeftPower;
     private double backRightPower;
     private double intakeTargetVelocity;
     private double indexerTargetVelocity;
-    private String cameraStatus = "Not initialized";
+    private double headingOffsetDegrees;
 
     @Override
     public void init() {
         robot = new RobotHardware();
-        robot.initialize(hardwareMap, false);
+        robot.initialize(hardwareMap, false, false);
+        headingOffsetDegrees = RobotHardware.normalizeDegrees(
+                RobotHardware.consumePreservedFieldHeadingDegrees(
+                        RobotConfig.FIELD_FORWARD_HEADING_DEGREES)
+                        - robot.getYawDegrees());
         dashboard = FtcDashboard.getInstance();
         dashboard.setTelemetryTransmissionInterval((int) DASHBOARD_INTERVAL_MS);
         telemetry.addData("Status", "Initialized");
         telemetry.addData("Field forward offset", "%.1f deg",
-                RobotConfig.FIELD_FORWARD_HEADING_DEGREES);
-        telemetry.addData("Camera", cameraConnectionStatus());
-        telemetry.addLine("Hold R1 to align and feed; either controller's Circle shoots.");
+                headingOffsetDegrees);
+        telemetry.addLine("R1 or either controller's Circle manually shoots.");
         telemetry.addLine("R2 closes ramps and runs intake/indexer; L1 runs intake/indexer.");
         telemetry.addLine("L2 outtakes intake; D-pad up resets yaw; down toggles shooter.");
         telemetry.addLine("D-pad right reverses mechanisms and opens gate/ramps.");
         telemetry.update();
         TelemetryPacket packet = new TelemetryPacket();
         packet.put("Field Forward Heading Degrees",
-                RobotConfig.FIELD_FORWARD_HEADING_DEGREES);
-        packet.put("Camera Connected", robot.cameraConnected ? 1 : 0);
-        packet.put("Camera Status", cameraConnectionStatus());
+                headingOffsetDegrees);
         dashboard.sendTelemetryPacket(packet);
     }
 
     @Override
     public void start() {
-        robot.resetYaw();
         shooterEnabled = true;
         previousDpadUp = false;
         previousDpadDown = false;
-        resetCameraState();
     }
 
     @Override
@@ -68,18 +59,16 @@ public class _37246_StuyTide_Teleop extends OpMode {
         if (configError != null) {
             robot.shutDown();
             telemetry.addData("Configuration error", configError);
-            telemetry.addData("Camera", cameraConnectionStatus());
             telemetry.update();
             TelemetryPacket packet = new TelemetryPacket();
             packet.put("Configuration Error", configError);
-            packet.put("Camera Status", cameraConnectionStatus());
-            packet.put("Camera Connected", robot.cameraConnected ? 1 : 0);
             dashboard.sendTelemetryPacket(packet);
             return;
         }
 
         if (gamepad1.dpad_up && !previousDpadUp) {
             robot.resetYaw();
+            headingOffsetDegrees = RobotConfig.FIELD_FORWARD_HEADING_DEGREES;
         }
         previousDpadUp = gamepad1.dpad_up;
         if (gamepad1.dpad_down && !previousDpadDown) {
@@ -88,34 +77,19 @@ public class _37246_StuyTide_Teleop extends OpMode {
         previousDpadDown = gamepad1.dpad_down;
 
         boolean reverseEverything = gamepad1.dpad_right;
-        boolean cameraAlignActive = gamepad1.right_bumper;
-        boolean manualShot = gamepad1.circle || gamepad2.circle;
+        boolean manualShot = gamepad1.right_bumper
+                || gamepad1.circle || gamepad2.circle;
         boolean runIntakeAndIndexer = gamepad1.right_trigger > 0.1
                 || gamepad1.left_bumper;
         boolean outtakeIntake = gamepad1.left_trigger > 0.1;
 
-        updateCameraObservation(cameraAlignActive);
-        if (cameraAlignActive) {
-            updateAlignmentState();
-        } else {
-            cameraAligned = false;
-            cameraAlignedSinceNanos = 0;
-            cameraTurnPower = 0;
-        }
-
         driveFieldRelative(
                 gamepad1.left_stick_x * RobotConfig.DRIVE_SPEED_GAIN,
                 -gamepad1.left_stick_y * RobotConfig.DRIVE_SPEED_GAIN,
-                cameraAlignActive
-                        ? cameraTurnPower
-                        : gamepad1.right_stick_x * RobotConfig.DRIVE_TURN_GAIN,
-                robot.getHeadingDegrees());
+                gamepad1.right_stick_x * RobotConfig.DRIVE_TURN_GAIN,
+                getHeadingDegrees());
 
-        boolean cameraFeedReady = cameraAlignActive && cameraAligned
-                && cameraAlignedSinceNanos != 0
-                && System.nanoTime() - cameraAlignedSinceNanos
-                >= RobotConfig.CAMERA_GATE_DELAY_MS * 1_000_000L;
-        boolean shooting = manualShot || cameraFeedReady;
+        boolean shooting = manualShot;
         boolean gateOpen = reverseEverything || shooting;
         boolean runIndexer = reverseEverything || shooting
                 || runIntakeAndIndexer || outtakeIntake;
@@ -133,7 +107,7 @@ public class _37246_StuyTide_Teleop extends OpMode {
                         ? RobotConfig.RAMP_RIGHT_CLOSED_POSITION
                         : RobotConfig.RAMP_RIGHT_OPEN_POSITION);
         robot.applyShooterPidf();
-        updateTelemetry(reverseEverything, outtakeIntake, gateOpen, cameraAlignActive);
+        updateTelemetry(reverseEverything, outtakeIntake, gateOpen);
     }
 
     @Override
@@ -175,116 +149,6 @@ public class _37246_StuyTide_Teleop extends OpMode {
                 : RobotConfig.GATE_BLOCKING_POSITION);
     }
 
-    private void updateCameraObservation(boolean alignActive) {
-        if (!alignActive) {
-            cameraTargetId = -1;
-            cameraTargetX = Double.NaN;
-            cameraObservationNanos = 0;
-            cameraTurnPower = 0;
-            cameraStatus = cameraConnectionStatus();
-            return;
-        }
-        if (robot.camera == null || !robot.cameraConnected) {
-            cameraTargetId = -1;
-            cameraTargetX = Double.NaN;
-            cameraObservationNanos = 0;
-            cameraTurnPower = 0;
-            cameraStatus = cameraConnectionStatus();
-            return;
-        }
-        if (RobotConfig.CAMERA_TARGET_ID < 1 || RobotConfig.CAMERA_TARGET_ID > 16) {
-            cameraTargetId = -1;
-            cameraTargetX = Double.NaN;
-            cameraObservationNanos = 0;
-            cameraTurnPower = 0;
-            cameraStatus = "Target ID not configured (set 1-16 in Dashboard)";
-            return;
-        }
-
-        long now = System.nanoTime();
-        if (lastCameraPollNanos != 0
-                && now - lastCameraPollNanos
-                < RobotConfig.CAMERA_POLL_INTERVAL_MS * 1_000_000L) {
-            expireStaleObservation(now);
-            return;
-        }
-        lastCameraPollNanos = now;
-        HuskyLens.Block[] blocks = robot.camera.blocks();
-        HuskyLens.Block selected = null;
-        int selectedDistance = Integer.MAX_VALUE;
-        for (HuskyLens.Block block : blocks) {
-            if (block.id == RobotConfig.CAMERA_TARGET_ID) {
-                int distance = Math.abs(block.x - RobotConfig.CAMERA_CENTER_X);
-                if (distance < selectedDistance) {
-                    selected = block;
-                    selectedDistance = distance;
-                }
-            }
-        }
-
-        if (selected == null) {
-            cameraTargetId = -1;
-            cameraTargetX = Double.NaN;
-            cameraObservationNanos = 0;
-            cameraTurnPower = 0;
-            cameraStatus = "No matching target";
-            return;
-        }
-
-        cameraTargetId = selected.id;
-        cameraTargetX = selected.x;
-        cameraObservationNanos = now;
-        cameraStatus = "Target " + cameraTargetId;
-    }
-
-    private void expireStaleObservation(long now) {
-        if (cameraObservationNanos == 0
-                || now - cameraObservationNanos
-                > RobotConfig.CAMERA_OBSERVATION_MAX_AGE_MS * 1_000_000L) {
-            cameraTargetId = -1;
-            cameraTargetX = Double.NaN;
-            cameraObservationNanos = 0;
-            cameraTurnPower = 0;
-            cameraStatus = "Target observation stale";
-        }
-    }
-
-    private void updateAlignmentState() {
-        if (!hasFreshCameraObservation()) {
-            cameraAligned = false;
-            cameraAlignedSinceNanos = 0;
-            cameraTurnPower = 0;
-            return;
-        }
-
-        double errorX = RobotConfig.CAMERA_CENTER_X - cameraTargetX;
-        cameraAligned = Math.abs(errorX) <= RobotConfig.CAMERA_CENTER_TOLERANCE;
-        if (cameraAligned) {
-            cameraTurnPower = 0;
-            if (cameraAlignedSinceNanos == 0) {
-                cameraAlignedSinceNanos = System.nanoTime();
-            }
-            cameraStatus = "Aligned to target " + cameraTargetId;
-            return;
-        }
-
-        cameraAlignedSinceNanos = 0;
-        double turn = errorX * RobotConfig.CAMERA_TURN_GAIN;
-        if (Math.abs(turn) > 0 && Math.abs(turn) < RobotConfig.CAMERA_MIN_TURN_POWER) {
-            turn = Math.copySign(RobotConfig.CAMERA_MIN_TURN_POWER, turn);
-        }
-        cameraTurnPower = Math.max(-RobotConfig.CAMERA_MAX_TURN_POWER,
-                Math.min(RobotConfig.CAMERA_MAX_TURN_POWER, turn));
-        cameraStatus = "Aligning to target " + cameraTargetId;
-    }
-
-    private boolean hasFreshCameraObservation() {
-        return cameraTargetId == RobotConfig.CAMERA_TARGET_ID
-                && cameraObservationNanos != 0
-                && System.nanoTime() - cameraObservationNanos
-                <= RobotConfig.CAMERA_OBSERVATION_MAX_AGE_MS * 1_000_000L;
-    }
-
     private void driveFieldRelative(
             double fieldRight, double fieldForward, double turn, double headingDegrees) {
         double heading = Math.toRadians(headingDegrees);
@@ -316,30 +180,16 @@ public class _37246_StuyTide_Teleop extends OpMode {
         robot.setDrivePower(fl, fr, bl, br);
     }
 
-    private void resetCameraState() {
-        cameraAligned = false;
-        cameraAlignedSinceNanos = 0;
-        lastCameraPollNanos = 0;
-        cameraObservationNanos = 0;
-        cameraTargetId = -1;
-        cameraTargetX = Double.NaN;
-        cameraTurnPower = 0;
-        cameraStatus = cameraConnectionStatus();
-    }
-
-    private String cameraConnectionStatus() {
-        if (robot == null || robot.camera == null) {
-            return "Not configured";
-        }
-        return robot.cameraConnected ? "Connected" : "Not connected";
+    private double getHeadingDegrees() {
+        return RobotHardware.normalizeDegrees(
+                robot.getYawDegrees() + headingOffsetDegrees);
     }
 
     private void updateTelemetry(
             boolean reverseEverything,
             boolean outtakeIntake,
-            boolean gateOpen,
-            boolean cameraAlignActive) {
-        double heading = robot.getHeadingDegrees();
+            boolean gateOpen) {
+        double heading = getHeadingDegrees();
         double frontActual = robot.frontShooter.getVelocity();
         double backActual = robot.backShooter.getVelocity();
         double frontTarget = shooterEnabled
@@ -356,15 +206,9 @@ public class _37246_StuyTide_Teleop extends OpMode {
 
         telemetry.addData("Heading", "%.1f deg", heading);
         telemetry.addData("Field forward offset", "%.1f deg",
-                RobotConfig.FIELD_FORWARD_HEADING_DEGREES);
+                headingOffsetDegrees);
         telemetry.addData("Shooter enabled", shooterEnabled);
         telemetry.addData("Shooter ready", shooterReady);
-        telemetry.addData("Camera", cameraStatus);
-        telemetry.addData("Camera alignment", cameraAlignActive
-                ? (cameraAligned ? "ALIGNED" : "ALIGNING") : "INACTIVE");
-        telemetry.addData("Camera target ID / X", cameraTargetId < 1
-                ? "No target"
-                : cameraTargetId + " / " + cameraTargetX);
         telemetry.addData("Gate", gateOpen ? "OPEN" : "BLOCKING");
         telemetry.addData("Ramp positions", "%.3f / %.3f",
                 robot.rampLeft.getPosition(), robot.rampRight.getPosition());
@@ -382,7 +226,7 @@ public class _37246_StuyTide_Teleop extends OpMode {
         TelemetryPacket packet = new TelemetryPacket();
         packet.put("Heading Degrees", heading);
         packet.put("Field Forward Heading Degrees",
-                RobotConfig.FIELD_FORWARD_HEADING_DEGREES);
+                headingOffsetDegrees);
         packet.put("Drive Front Left Power", frontLeftPower);
         packet.put("Drive Front Right Power", frontRightPower);
         packet.put("Drive Back Left Power", backLeftPower);
@@ -406,14 +250,6 @@ public class _37246_StuyTide_Teleop extends OpMode {
         packet.put("Gate Position", robot.gate.getPosition());
         packet.put("Ramp Left Position", robot.rampLeft.getPosition());
         packet.put("Ramp Right Position", robot.rampRight.getPosition());
-        packet.put("Camera Connected", robot.cameraConnected ? 1 : 0);
-        packet.put("Camera Target ID", cameraTargetId);
-        packet.put("Camera Target X", cameraTargetX);
-        packet.put("Camera Observation Age Ms", cameraObservationNanos == 0
-                ? -1 : (System.nanoTime() - cameraObservationNanos) / 1_000_000.0);
-        packet.put("Camera Aligned", cameraAligned ? 1 : 0);
-        packet.put("Camera Turn Power", cameraTurnPower);
-        packet.put("Camera Status", cameraStatus);
         packet.put("Shooter Enabled", shooterEnabled ? 1 : 0);
         packet.put("Reverse Everything", reverseEverything ? 1 : 0);
         dashboard.sendTelemetryPacket(packet);
