@@ -15,5 +15,6 @@ public class _37246_StuyTide_AutoSimpleLeftToRight extends AutoBase {
         // commands are provided by AutoBase.
         setStartingRobotHeading(0.0);
         driveRobot(0, 16);
+        turnBy(90);
 ;    }
 }

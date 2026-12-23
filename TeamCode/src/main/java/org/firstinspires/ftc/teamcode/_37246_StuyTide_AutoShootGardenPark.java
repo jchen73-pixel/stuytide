@@ -13,18 +13,18 @@ public class _37246_StuyTide_AutoShootGardenPark extends AutoBase {
     protected void runRoute() {
         setStartingRobotHeading(0.0);
         startLauncher();
-        shoot(1500);
         waitMs(500);
+        shoot(1500);
         driveRobot(-48, -12);
         startIndexer();
         startIntake(1.0);
-        waitMs(500);
         driveRobot(-1, 14);
         waitMs(1000);
-        driveRobot(10, -5);
+        driveRobot(15, -5);
         stopIndexer();
         stopIntake();
-        driveRobot(-12, -77);
-        driveRobot(4, 0);
+        driveRobot(-17, -77);
+        driveRobot(2, 0);
+        turnBy(90);
     }
 }

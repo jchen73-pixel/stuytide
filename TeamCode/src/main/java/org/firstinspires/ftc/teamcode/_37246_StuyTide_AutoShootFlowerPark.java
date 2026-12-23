@@ -35,5 +35,6 @@ public class _37246_StuyTide_AutoShootFlowerPark extends AutoBase {
         shoot(1250);
         driveRobot(0, 15);
         driveRobot(-47, 5);
+        turnBy(-90);
     }
 }

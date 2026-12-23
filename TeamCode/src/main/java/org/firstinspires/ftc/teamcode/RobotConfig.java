@@ -21,9 +21,9 @@ public final class RobotConfig {
     public static double INDEXER_TARGET_VELOCITY = 2800;
 
     public static double RAMP_LEFT_OPEN_POSITION = 0.9;
-    public static double RAMP_LEFT_CLOSED_POSITION = 0.3;
+    public static double RAMP_LEFT_CLOSED_POSITION = 0.27;
     public static double RAMP_RIGHT_OPEN_POSITION = 1.0;
-    public static double RAMP_RIGHT_CLOSED_POSITION = 0.46;
+    public static double RAMP_RIGHT_CLOSED_POSITION = 0.43;
     public static double GATE_BLOCKING_POSITION = 0.172;
     public static double GATE_OPEN_POSITION = 0.038;
 
